@@ -17,8 +17,9 @@ App Android para anotar la venta diaria de polos por bloques de tallas y ver el 
 | Pedrería | 16 - S - M - L | S/ 20 |
 
 - Funciona sin internet; las ventas se guardan en el celular.
-- Excel desde *Semana y Excel* (se guarda en Descargas/VentasPolos, se puede compartir por WhatsApp).
-- Copia de seguridad: *Semana y Excel → Cambiar precios → Guardar copia*.
+- **Reporte diario** (pestaña *Vender*) y **reporte semanal** (pestaña *Semana y reportes*) en **Excel y PDF**.
+  Se guardan en Descargas/VentasPolos y se pueden abrir o compartir por WhatsApp.
+- Copia de seguridad: *Semana y reportes → Cambiar precios → Guardar copia*.
 
 Cada cambio subido a `main` vuelve a construir el APK automáticamente (pestaña **Actions**).
 Más detalles técnicos en [LEEME.md](LEEME.md).

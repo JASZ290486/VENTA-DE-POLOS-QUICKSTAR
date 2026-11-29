@@ -80,6 +80,13 @@
   .modal .acts button{flex:1;padding:12px;border-radius:12px;border:0;font:inherit;font-weight:800}
   .hidden{display:none!important}
   h3{margin:0 0 6px;font-size:16px}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .two .btn{margin-top:8px}
+  .btn.xls{background:#1d6f42} .btn.pdf{background:#c0392b}
+  .btn:disabled{opacity:.6}
+  .toast{position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:536px;margin:0 auto;background:#111827;color:#fff;border-radius:16px;padding:14px 40px 14px 16px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.3);transform:translateY(160%);transition:transform .25s;z-index:20}
+  .toast.show{transform:none}
+  .tclose{position:absolute;top:6px;right:8px;border:0;background:none;color:#fff;font-size:24px}
 </style>
 </head>
 <body>
@@ -88,7 +95,7 @@
   <div id="banner" class="banner"></div>
   <nav id="nav">
     <button data-tab="dia" class="on">Vender</button>
-    <button data-tab="semana">Semana y Excel</button>
+    <button data-tab="semana">Semana y reportes</button>
   </nav>
 
   <section id="tab-dia">
@@ -110,7 +117,12 @@
     </div>
     <button class="btn light" id="undoBtn">↶ Deshacer el último</button>
     <p id="undoMsg" class="muted" style="text-align:center;margin:6px 0 0"></p>
-    <button class="btn ghost" id="clearDay" style="margin-top:24px">Borrar todo este día</button>
+    <div class="card" style="margin-top:18px">
+      <h3>Reporte del día</h3>
+      <p class="muted" style="margin:0 0 4px">Descarga las ventas de este día.</p>
+      <div class="two"><button class="btn xls" data-rep="dia" data-fmt="xlsx">📊 Excel</button><button class="btn pdf" data-rep="dia" data-fmt="pdf">📄 PDF</button></div>
+    </div>
+    <button class="btn ghost" id="clearDay" style="margin-top:12px">Borrar todo este día</button>
   </section>
 
   <section id="tab-semana" class="hidden">
@@ -129,15 +141,10 @@
     </div>
     <div class="card"><h3>Por modelo y talla</h3><div id="tallaTables"></div></div>
     <div class="card">
-      <h3>Reporte en Excel</h3>
-      <p class="muted" style="margin:0 0 4px">Descarga las ventas en un archivo Excel.</p>
-      <button class="btn" id="xlsWeek">Descargar esta semana</button>
-      <button class="btn outline" id="xlsAll">Descargar todo</button>
-      <p id="xlsMsg" class="muted" style="text-align:center;margin:8px 0 0"></p>
-      <div id="afterSave" class="hidden" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-        <button class="btn" id="openFile" style="background:var(--ok)">Abrir</button>
-        <button class="btn" id="shareFile" style="background:#25a35a">Compartir</button>
-      </div>
+      <h3>Reporte semanal</h3>
+      <p class="muted" style="margin:0 0 4px">Descarga las ventas de esta semana (lunes a domingo).</p>
+      <div class="two"><button class="btn xls" data-rep="semana" data-fmt="xlsx">📊 Excel</button><button class="btn pdf" data-rep="semana" data-fmt="pdf">📄 PDF</button></div>
+      <button class="btn outline" data-rep="todo" data-fmt="xlsx">Excel con todas las ventas</button>
     </div>
     <div class="card"><h3>Semanas anteriores</h3><table id="histTable"></table></div>
     <button class="link" id="goPrices" style="margin:4px auto 10px">Cambiar precios</button>
@@ -167,6 +174,7 @@
   <div class="r"><div class="lbl">Acumulado de la semana</div><div class="val acc" id="fWeek">S/ 0</div><div class="lbl" id="fWeekU">0 polos</div><div class="fm" id="fWeekM"></div></div>
 </div></div>
 
+<div class="toast" id="savedToast"><div id="savedText"></div><div id="savedActs" class="hidden two" style="margin-top:8px"><button class="btn" id="openFile" style="margin:0;background:#15803d">Abrir</button><button class="btn" id="shareFile" style="margin:0;background:#25a35a">Compartir</button></div><button class="tclose" id="toastClose" aria-label="Cerrar">×</button></div>
 <div class="modal" id="modal"><div class="box"><p id="modalText"></p><div class="acts"><button id="mNo" style="background:#f3f4f6">Cancelar</button><button id="mYes" style="background:#b91c1c;color:#fff">Sí, borrar</button></div></div></div>
 
 <script>
@@ -345,52 +353,190 @@ function renderPrices(){
   document.getElementById("priceCards").innerHTML=h;
 }
 
-// ---------- Excel ----------
-let XLSXlib=null;
-function loadXLSX(){if(XLSXlib) return Promise.resolve(XLSXlib); return new Promise((res,rej)=>{const sc=document.createElement("script"); sc.src="xlsx.bundle.js"; sc.onload=()=>{XLSXlib=window.XLSX;res(XLSXlib)}; sc.onerror=()=>rej(new Error("load")); document.head.appendChild(sc)})}
-function buildWorkbook(X,ids,titulo){
+// ---------- Reportes (Excel y PDF) ----------
+const SRC_XLSX="xlsx.bundle.js";
+const SRC_JSPDF="jspdf.umd.min.js";
+const SRC_AUTOTABLE="jspdf.plugin.autotable.min.js";
+const loaded={};
+function loadScript(src){if(loaded[src]) return loaded[src]; loaded[src]=new Promise((res,rej)=>{const sc=document.createElement("script"); sc.src=src; sc.onload=res; sc.onerror=()=>{loaded[src]=null;rej(new Error("load"))}; document.head.appendChild(sc)}); return loaded[src]}
+async function loadXLSX(){await loadScript(SRC_XLSX); return window.XLSX}
+async function loadPDF(){await loadScript(SRC_JSPDF); await loadScript(SRC_AUTOTABLE); return window.jspdf.jsPDF}
+
+// guardar archivo: en la web usa "downloads"; la app Android lo reemplaza
+function toB64(bytes){let bin="";const CH=0x8000;for(let i=0;i<bytes.length;i+=CH) bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH));return btoa(bin)}
+async function saveOut(bytes,name,mime){
+  if(window.AndroidApp){const r=String(window.AndroidApp.saveFile(toB64(bytes),name,mime)||"error|desconocido").split("|"); return r[0]==="ok"?{ok:true,where:r[1]}:{ok:false,err:r[1]}}
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([bytes],{type:mime})); a.download=name; document.body.appendChild(a); a.click(); a.remove(); return {ok:true,where:"Descargas"};
+}
+let toastTimer=null;
+function showSaved(r,tipo){
+  const t=document.getElementById("savedToast");
+  document.getElementById("savedText").textContent=r.ok?`${tipo} guardado en ${r.where} ✓`:`No se pudo guardar: ${r.err}`;
+  document.getElementById("savedActs").classList.toggle("hidden",!(r.ok&&window.AndroidApp));
+  t.classList.add("show"); clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove("show"),9000);
+}
+const XMIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+// filas del día por modelo y bloque (incluye bloques en 0)
+function dayModelRows(id){
+  const d=days[id], out=[];
+  for(const m of reportModels([id])){
+    const rows=[]; let u=0,s=0;
+    for(const t of reportTallas(m,[id])){const q=Number(d?.[m.id]?.[t]||0), pr=priceOf(d,m.id,t); rows.push({t,pr,q,s:q*pr}); u+=q; s+=q*pr}
+    out.push({m,rows,u,s});
+  }
+  return out;
+}
+function weekModelRows(ids){
+  const out=[];
+  for(const m of reportModels(ids)){
+    const rows=[]; let u=0,s=0;
+    for(const t of reportTallas(m,ids)){let q=0,v=0; for(const i of ids){const d=days[i]; const n=Number(d?.[m.id]?.[t]||0); q+=n; v+=n*priceOf(d,m.id,t)} rows.push({t,q,s:v}); u+=q; s+=v}
+    out.push({m,rows,u,s});
+  }
+  return out;
+}
+
+// ---- Excel ----
+function xsheet(X,title,sub,headers,rows,money,widths,opts={}){
   const B={style:"thin",color:{rgb:"BFBFBF"}}, border={top:B,bottom:B,left:B,right:B};
   const H={font:{bold:true,color:{rgb:"FFFFFF"},name:"Arial"},fill:{fgColor:{rgb:"1F3864"}},alignment:{horizontal:"center",vertical:"center",wrapText:true},border};
-  const T={font:{bold:true,sz:14,color:{rgb:"1F3864"},name:"Arial"}};
   const C={font:{name:"Arial"},border,alignment:{horizontal:"center"}};
+  const SUB={font:{bold:true,name:"Arial"},fill:{fgColor:{rgb:"EEF2F8"}},border,alignment:{horizontal:"center"}};
   const TOT={font:{bold:true,name:"Arial"},fill:{fgColor:{rgb:"D9E1F2"}},border,alignment:{horizontal:"center"}};
-  const SOL='"S/ "#,##0.00';
-  function sheet(title,headers,rows,totalRow,money,widths){
-    const aoa=[[title],[titulo],[],headers,...rows]; if(totalRow) aoa.push(totalRow);
-    const ws=X.utils.aoa_to_sheet(aoa); ws["A1"].s=T; ws["A2"].s={font:{italic:true,color:{rgb:"595959"},name:"Arial"}};
-    for(let r=3;r<aoa.length;r++) for(let c=0;c<headers.length;c++){const ref=X.utils.encode_cell({r,c}); if(!ws[ref]) ws[ref]={t:"s",v:""};
-      ws[ref].s=r===3?H:(totalRow&&r===aoa.length-1?TOT:C); if(r>3&&money.includes(c)&&typeof ws[ref].v==="number") ws[ref].z=SOL}
-    ws["!cols"]=widths.map(w=>({wch:w})); return ws;
-  }
-  const wb=X.utils.book_new(), ms=reportModels(ids), names=ms.map(m=>m.nombre);
-  const weeks=[...new Set(ids.map(mondayOf))].sort(); const tw=sumDays(ids);
-  const wr=weeks.map(m=>{const t=sumDays(ids.filter(i=>mondayOf(i)===m)); return [fmtDMY(m),fmtDMY(addDays(m,6)),...ms.flatMap(x=>[t.by[x.id]||0,t.bs[x.id]||0]),t.u,t.s]});
-  const nm=ms.length;
-  X.utils.book_append_sheet(wb,sheet("Resumen semanal",["Semana del","al",...ms.flatMap(x=>[x.nombre+" (polos)",x.nombre+" (S/)"]),"Total polos","Venta total (S/)"],wr,["TOTAL","",...ms.flatMap(x=>[tw.by[x.id]||0,tw.bs[x.id]||0]),tw.u,tw.s],[...ms.map((x,i)=>3+2*i),3+2*nm],[13,13,...ms.flatMap(()=>[13,13]),12,15]),"Resumen semanal");
-  let acc=0,lastW=null; const dr=[];
-  for(const i of ids){const t=dayTotals(i), w=mondayOf(i); if(w!==lastW){acc=0;lastW=w} acc+=t.s; dr.push([fmtDMY(i),NOMDIA[parse(i).getDay()],...ms.flatMap(x=>[t.by[x.id]||0,t.bs[x.id]||0]),t.u,t.s,acc])}
-  X.utils.book_append_sheet(wb,sheet("Venta por día",["Fecha","Día",...ms.flatMap(x=>[x.nombre+" (polos)",x.nombre+" (S/)"]),"Total polos","Venta del día (S/)","Acumulado semana (S/)"],dr,["TOTAL","",...ms.flatMap(x=>[tw.by[x.id]||0,tw.bs[x.id]||0]),tw.u,tw.s,""],[...ms.map((x,i)=>3+2*i),3+2*nm,4+2*nm],[12,12,...ms.flatMap(()=>[13,13]),12,16,18]),"Venta por día");
-  const tr=[]; let gq=0,gs=0;
-  for(const m of ms) for(const t of reportTallas(m,ids)){let q=0,s=0; for(const i of ids){const d=days[i]; const n=Number(d?.[m.id]?.[t]||0); q+=n; s+=n*priceOf(d,m.id,t)} if(q){tr.push([m.nombre,xl(t),q,s]); gq+=q; gs+=s}}
-  X.utils.book_append_sheet(wb,sheet("Ventas por modelo y talla",["Modelo","Tallas","Polos","Venta (S/)"],tr,["TOTAL","",gq,gs],[3],[16,14,10,14]),"Por talla");
-  const det=[];
-  for(const i of ids){const d=days[i]; for(const m of ms){const q=d?.[m.id]||{}; for(const t of reportTallas(m,[i])){const n=Number(q[t]||0); if(n){const pr=priceOf(d,m.id,t); det.push([fmtDMY(i),NOMDIA[parse(i).getDay()],m.nombre,xl(t),n,pr,n*pr])}}}}
-  X.utils.book_append_sheet(wb,sheet("Detalle de ventas",["Fecha","Día","Modelo","Tallas","Cantidad","Precio (S/)","Total (S/)"],det,["TOTAL","","","",det.reduce((a,r)=>a+r[4],0),"",det.reduce((a,r)=>a+r[6],0)],[5,6],[12,12,16,14,10,12,12]),"Detalle");
+  const aoa=[[title],[sub],[],headers,...rows.map(r=>r.cells)];
+  const ws=X.utils.aoa_to_sheet(aoa);
+  ws["A1"].s={font:{bold:true,sz:14,color:{rgb:"1F3864"},name:"Arial"}}; ws["A2"].s={font:{italic:true,color:{rgb:"595959"},name:"Arial"}};
+  for(let r=3;r<aoa.length;r++){const kind=r===3?"h":rows[r-4].kind;
+    for(let c=0;c<headers.length;c++){const ref=X.utils.encode_cell({r,c}); if(!ws[ref]) ws[ref]={t:"s",v:""};
+      ws[ref].s=kind==="h"?H:kind==="tot"?TOT:kind==="sub"?SUB:C;
+      if(r>3&&money.includes(c)&&typeof ws[ref].v==="number") ws[ref].z='"S/ "#,##0.00'}}
+  ws["!cols"]=widths.map(w=>({wch:w}));
+  return ws;
+}
+const R=(cells,kind)=>({cells,kind});
+function buildDayWorkbook(X,id){
+  const wb=X.utils.book_new(), sub=NOMDIA[parse(id).getDay()]+" "+fmtDMY(id)+" · generado el "+fmtDMY(todayStr());
+  const rows=[]; const dm=dayModelRows(id); let U=0,S=0;
+  for(const g of dm){for(const r of g.rows) rows.push(R([g.m.nombre,xl(r.t),r.pr,r.q,r.s])); rows.push(R(["Subtotal "+g.m.nombre,"","",g.u,g.s],"sub")); U+=g.u; S+=g.s}
+  rows.push(R(["TOTAL DEL DÍA","","",U,S],"tot"));
+  X.utils.book_append_sheet(wb,xsheet(X,"Reporte diario de ventas",sub,["Modelo","Tallas","Precio (S/)","Polos","Total (S/)"],rows,[2,4],[18,16,12,10,14]),"Venta del día");
+  const ids=weekIds(mondayOf(id),id), w=sumDays(ids), ar=[];
+  for(const m of reportModels(ids)) ar.push(R([m.nombre,w.by[m.id]||0,w.bs[m.id]||0]));
+  ar.push(R(["TOTAL",w.u,w.s],"tot"));
+  X.utils.book_append_sheet(wb,xsheet(X,"Acumulado de la semana","Del lunes "+fmtDMY(mondayOf(id))+" al "+fmtDMY(id),["Modelo","Polos","Venta (S/)"],ar,[2],[18,10,14]),"Acumulado semana");
   return X.write(wb,{bookType:"xlsx",type:"array"});
 }
-async function exportXLS(all){
-  const msg=document.getElementById("xlsMsg");
-  let ids=Object.keys(days).filter(i=>!isEmptyDay(days[i])).sort(), titulo, fname;
-  if(all){titulo="Todas las ventas registradas"; fname="Ventas_Polos_todo.xlsx"}
-  else{const sun=addDays(curWeek,6); ids=ids.filter(i=>i>=curWeek&&i<=sun); titulo="Semana del "+fmtDMY(curWeek)+" al "+fmtDMY(sun); fname="Ventas_Polos_semana_"+curWeek+".xlsx"}
-  if(!ids.length){msg.textContent="No hay ventas para descargar.";return}
-  msg.textContent="Preparando Excel…";
+function buildWorkbook(X,ids,titulo){
+  const wb=X.utils.book_new(), ms=reportModels(ids), nm=ms.length, tw=sumDays(ids);
+  const weeks=[...new Set(ids.map(mondayOf))].sort();
+  const wr=weeks.map(m=>{const t=sumDays(ids.filter(i=>mondayOf(i)===m)); return R([fmtDMY(m),fmtDMY(addDays(m,6)),...ms.flatMap(x=>[t.by[x.id]||0,t.bs[x.id]||0]),t.u,t.s])});
+  wr.push(R(["TOTAL","",...ms.flatMap(x=>[tw.by[x.id]||0,tw.bs[x.id]||0]),tw.u,tw.s],"tot"));
+  X.utils.book_append_sheet(wb,xsheet(X,"Resumen semanal",titulo,["Semana del","al",...ms.flatMap(x=>[x.nombre+" (polos)",x.nombre+" (S/)"]),"Total polos","Venta total (S/)"],wr,[...ms.map((x,i)=>3+2*i),3+2*nm],[13,13,...ms.flatMap(()=>[13,13]),12,15]),"Resumen semanal");
+  let acc=0,lastW=null; const dr=[];
+  for(const i of ids){const t=dayTotals(i), w=mondayOf(i); if(w!==lastW){acc=0;lastW=w} acc+=t.s; dr.push(R([fmtDMY(i),NOMDIA[parse(i).getDay()],...ms.flatMap(x=>[t.by[x.id]||0,t.bs[x.id]||0]),t.u,t.s,acc]))}
+  dr.push(R(["TOTAL","",...ms.flatMap(x=>[tw.by[x.id]||0,tw.bs[x.id]||0]),tw.u,tw.s,""],"tot"));
+  X.utils.book_append_sheet(wb,xsheet(X,"Venta por día",titulo,["Fecha","Día",...ms.flatMap(x=>[x.nombre+" (polos)",x.nombre+" (S/)"]),"Total polos","Venta del día (S/)","Acumulado semana (S/)"],dr,[...ms.map((x,i)=>3+2*i),3+2*nm,4+2*nm],[12,12,...ms.flatMap(()=>[13,13]),12,16,18]),"Venta por día");
+  const tr=[]; let gq=0,gs=0;
+  for(const g of weekModelRows(ids)){for(const r of g.rows) tr.push(R([g.m.nombre,xl(r.t),r.q,r.s])); tr.push(R(["Subtotal "+g.m.nombre,"",g.u,g.s],"sub")); gq+=g.u; gs+=g.s}
+  tr.push(R(["TOTAL","",gq,gs],"tot"));
+  X.utils.book_append_sheet(wb,xsheet(X,"Ventas por modelo y tallas",titulo,["Modelo","Tallas","Polos","Venta (S/)"],tr,[3],[18,16,10,14]),"Por modelo y tallas");
+  const det=[]; let dq=0,ds=0;
+  for(const i of ids){const d=days[i]; for(const m of ms){const q=d?.[m.id]||{}; for(const t of reportTallas(m,[i])){const n=Number(q[t]||0); if(n){const pr=priceOf(d,m.id,t); det.push(R([fmtDMY(i),NOMDIA[parse(i).getDay()],m.nombre,xl(t),n,pr,n*pr])); dq+=n; ds+=n*pr}}}}
+  det.push(R(["TOTAL","","","",dq,"",ds],"tot"));
+  X.utils.book_append_sheet(wb,xsheet(X,"Detalle de ventas",titulo,["Fecha","Día","Modelo","Tallas","Cantidad","Precio (S/)","Total (S/)"],det,[5,6],[12,12,16,16,10,12,12]),"Detalle");
+  return X.write(wb,{bookType:"xlsx",type:"array"});
+}
+
+// ---- PDF ----
+const NAVY=[31,56,100], RGB={f:[37,99,235],p:[192,38,122]};
+function pdfHeader(doc,title,sub){
+  const W=doc.internal.pageSize.getWidth();
+  doc.setFillColor(...NAVY); doc.rect(0,0,W,30,"F");
+  try{doc.addImage(LOGOS.f,"JPEG",W-46,5,20,20); doc.addImage(LOGOS.p,"JPEG",W-24,5,20,20)}catch(e){}
+  doc.setTextColor(255,255,255); doc.setFont("helvetica","bold"); doc.setFontSize(18); doc.text(title,14,14);
+  doc.setFont("helvetica","normal"); doc.setFontSize(11); doc.text(sub,14,22);
+  doc.setTextColor(0,0,0);
+  return 38;
+}
+function pdfFooter(doc){
+  const n=doc.getNumberOfPages(), W=doc.internal.pageSize.getWidth(), H=doc.internal.pageSize.getHeight();
+  for(let i=1;i<=n;i++){doc.setPage(i); doc.setFontSize(8); doc.setTextColor(120); doc.text("Ventas de Polos · generado el "+fmtDMY(todayStr()),14,H-8); doc.text("Página "+i+" de "+n,W-14,H-8,{align:"right"})}
+}
+function kpiBoxes(doc,y,items){
+  const W=doc.internal.pageSize.getWidth(), gap=4, bw=(W-28-gap*(items.length-1))/items.length;
+  items.forEach((it,i)=>{const x=14+i*(bw+gap);
+    doc.setFillColor(...(it.bg||[240,243,248])); doc.roundedRect(x,y,bw,22,3,3,"F");
+    doc.setFontSize(9); doc.setTextColor(...(it.color||[90,90,90])); doc.setFont("helvetica","bold"); doc.text(it.label,x+bw/2,y+6,{align:"center"});
+    doc.setFontSize(13); doc.setTextColor(30,30,30); doc.text(it.value,x+bw/2,y+13.5,{align:"center"});
+    doc.setFontSize(9); doc.setFont("helvetica","normal"); doc.text(it.sub||"",x+bw/2,y+19,{align:"center"})});
+  doc.setTextColor(0,0,0);
+  return y+28;
+}
+const tableStyle={theme:"grid",styles:{fontSize:10,halign:"center",cellPadding:2.2},headStyles:{fillColor:NAVY,textColor:255,fontStyle:"bold"},margin:{left:14,right:14}};
+function rowStyler(kinds,colors){
+  return data=>{if(data.section!=="body") return; const k=kinds[data.row.index];
+    if(k==="sub"){data.cell.styles.fontStyle="bold"; data.cell.styles.fillColor=[238,242,248]}
+    if(k==="tot"){data.cell.styles.fontStyle="bold"; data.cell.styles.fillColor=[217,225,242]}
+    if(colors&&colors[data.row.index]&&data.column.index===0){data.cell.styles.textColor=colors[data.row.index]; data.cell.styles.fontStyle="bold"}};
+}
+function buildDayPDF(JsPDF,id){
+  const doc=new JsPDF({unit:"mm",format:"a4"}), t=dayTotals(id), w=sumDays(weekIds(mondayOf(id),id));
+  let y=pdfHeader(doc,"Reporte diario de ventas",NOMDIA[parse(id).getDay()]+" "+fmtDMY(id));
+  const ms=reportModels([id]);
+  y=kpiBoxes(doc,y,[{label:"VENTA DEL DÍA",value:soles(t.s),sub:t.u+" polos",bg:[231,246,236],color:[21,128,61]},...ms.map(m=>({label:m.nombre.toUpperCase(),value:soles(t.bs[m.id]||0),sub:(t.by[m.id]||0)+" polos",color:RGB[m.id]}))]);
+  const body=[],kinds=[],colors=[];
+  for(const g of dayModelRows(id)){for(const r of g.rows){body.push([g.m.nombre,lbl(r.t),soles(r.pr),r.q||"–",r.q?soles(r.s):"–"]); kinds.push(""); colors.push(RGB[g.m.id])}
+    body.push(["Subtotal "+g.m.nombre,"","",g.u,soles(g.s)]); kinds.push("sub"); colors.push(RGB[g.m.id])}
+  body.push(["TOTAL DEL DÍA","","",t.u,soles(t.s)]); kinds.push("tot"); colors.push(null);
+  doc.autoTable({...tableStyle,startY:y,head:[["Modelo","Tallas","Precio","Polos","Total"]],body,didParseCell:rowStyler(kinds,colors)});
+  y=doc.lastAutoTable.finalY+10;
+  doc.setFont("helvetica","bold"); doc.setFontSize(12); doc.text("Acumulado de la semana (lunes "+fmtDMY(mondayOf(id))+" a este día)",14,y);
+  const wb=reportModels(weekIds(mondayOf(id),id)).map(m=>[m.nombre,w.by[m.id]||0,soles(w.bs[m.id]||0)]); wb.push(["TOTAL",w.u,soles(w.s)]);
+  doc.autoTable({...tableStyle,startY:y+3,head:[["Modelo","Polos","Venta"]],body:wb,didParseCell:rowStyler(wb.map((r,i)=>i===wb.length-1?"tot":""),wb.map((r,i)=>i<wb.length-1?RGB[reportModels([])[i]?.id]:null))});
+  pdfFooter(doc); return doc.output("arraybuffer");
+}
+function buildWeekPDF(JsPDF,mon){
+  const doc=new JsPDF({unit:"mm",format:"a4"}), ids=weekIds(mon), w=sumDays(ids), ms=reportModels(ids);
+  let y=pdfHeader(doc,"Reporte semanal de ventas","Del lunes "+fmtDMY(mon)+" al domingo "+fmtDMY(addDays(mon,6)));
+  y=kpiBoxes(doc,y,[{label:"VENTA DE LA SEMANA",value:soles(w.s),sub:w.u+" polos",bg:[231,246,236],color:[21,128,61]},...ms.map(m=>({label:m.nombre.toUpperCase(),value:soles(w.bs[m.id]||0),sub:(w.by[m.id]||0)+" polos",color:RGB[m.id]}))]);
+  doc.setFont("helvetica","bold"); doc.setFontSize(12); doc.text("Venta por día",14,y);
+  let acc=0; const body=ids.map((id,i)=>{const t=dayTotals(id); acc+=t.s; return [DCORTO[i]+" "+parse(id).getDate()+"/"+(parse(id).getMonth()+1),...ms.flatMap(m=>[t.by[m.id]||"–",t.bs[m.id]?soles(t.bs[m.id]):"–"]),t.u||"–",t.s?soles(t.s):"–",soles(acc)]});
+  body.push(["TOTAL",...ms.flatMap(m=>[w.by[m.id]||0,soles(w.bs[m.id]||0)]),w.u,soles(w.s),""]);
+  doc.autoTable({...tableStyle,styles:{...tableStyle.styles,fontSize:9},startY:y+3,head:[["Día",...ms.flatMap(m=>[m.nombre+"\npolos",m.nombre+"\nS/"]),"Total\npolos","Venta\ndel día","Acumulado"]],body,didParseCell:rowStyler(body.map((r,i)=>i===body.length-1?"tot":""))});
+  y=doc.lastAutoTable.finalY+10;
+  doc.setFont("helvetica","bold"); doc.setFontSize(12); doc.text("Por modelo y tallas",14,y);
+  const b2=[],k2=[],c2=[];
+  for(const g of weekModelRows(ids)){for(const r of g.rows){b2.push([g.m.nombre,lbl(r.t),r.q||"–",r.q?soles(r.s):"–"]); k2.push(""); c2.push(RGB[g.m.id])}
+    b2.push(["Subtotal "+g.m.nombre,"",g.u,soles(g.s)]); k2.push("sub"); c2.push(RGB[g.m.id])}
+  b2.push(["TOTAL DE LA SEMANA","",w.u,soles(w.s)]); k2.push("tot"); c2.push(null);
+  doc.autoTable({...tableStyle,startY:y+3,head:[["Modelo","Tallas","Polos","Venta"]],body:b2,didParseCell:rowStyler(k2,c2)});
+  pdfFooter(doc); return doc.output("arraybuffer");
+}
+
+// ---- acciones ----
+async function runReport(kind,format,btn){
+  const old=btn.textContent; btn.disabled=true; btn.textContent="Preparando…";
   try{
-    const X=await loadXLSX(); const buf=buildWorkbook(X,ids,titulo+" · generado el "+fmtDMY(todayStr()));
-    const r=saveBytes(new Uint8Array(buf),fname,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    msg.textContent=r.ok?("Excel guardado en "+r.where+" ✓"):("No se pudo guardar: "+r.err);
-    document.getElementById("afterSave").classList.toggle("hidden",!(r.ok&&window.AndroidApp));
-  }catch(e){msg.textContent=e?.code==="declined"?"Descarga cancelada.":e?.code==="rate_limited"?"Espera un momento e intenta otra vez.":"No se pudo generar el Excel. Intenta de nuevo."}
+    let bytes,name,mime;
+    if(kind==="dia"){
+      if(!dayTotals(curDay).u){showSaved({ok:false,err:"no hay ventas en este día"},"");return}
+      if(format==="xlsx"){bytes=buildDayWorkbook(await loadXLSX(),curDay); name=`Reporte_diario_${curDay}.xlsx`; mime=XMIME}
+      else{bytes=buildDayPDF(await loadPDF(),curDay); name=`Reporte_diario_${curDay}.pdf`; mime="application/pdf"}
+    }else if(kind==="semana"){
+      const ids=weekIds(curWeek).filter(i=>!isEmptyDay(days[i]));
+      if(!ids.length){showSaved({ok:false,err:"no hay ventas en esta semana"},"");return}
+      if(format==="xlsx"){bytes=buildWorkbook(await loadXLSX(),ids,"Semana del "+fmtDMY(curWeek)+" al "+fmtDMY(addDays(curWeek,6))+" · generado el "+fmtDMY(todayStr())); name=`Reporte_semanal_${curWeek}.xlsx`; mime=XMIME}
+      else{bytes=buildWeekPDF(await loadPDF(),curWeek); name=`Reporte_semanal_${curWeek}.pdf`; mime="application/pdf"}
+    }else{
+      const ids=Object.keys(days).filter(i=>!isEmptyDay(days[i])).sort();
+      if(!ids.length){showSaved({ok:false,err:"no hay ventas guardadas"},"");return}
+      bytes=buildWorkbook(await loadXLSX(),ids,"Todas las ventas registradas · generado el "+fmtDMY(todayStr())); name="Ventas_Polos_todo.xlsx"; mime=XMIME;
+    }
+    const r=await saveOut(new Uint8Array(bytes),name,mime);
+    showSaved(r,format==="pdf"?"PDF":"Excel");
+  }catch(e){showSaved({ok:false,err:"no se pudo generar el reporte"},"")}
+  finally{btn.disabled=false; btn.textContent=old}
 }
 
 // ---------- pestañas y eventos ----------
@@ -437,8 +583,10 @@ document.getElementById("tab-semana").addEventListener("click",e=>{
   const r=e.target.closest("[data-goday]"); if(r){curDay=r.dataset.goday;showTab("dia");return}
   const w=e.target.closest("[data-goweek]"); if(w){curWeek=w.dataset.goweek;renderWeek()}
 });
-document.getElementById("xlsWeek").onclick=()=>exportXLS(false);
-document.getElementById("xlsAll").onclick=()=>exportXLS(true);
+document.addEventListener("click",e=>{const b=e.target.closest("button[data-rep]"); if(b) runReport(b.dataset.rep,b.dataset.fmt,b)});
+document.getElementById("toastClose").onclick=()=>document.getElementById("savedToast").classList.remove("show");
+document.getElementById("openFile").onclick=()=>window.AndroidApp&&window.AndroidApp.openLast();
+document.getElementById("shareFile").onclick=()=>window.AndroidApp&&window.AndroidApp.shareLast();
 const modal=document.getElementById("modal");
 document.getElementById("clearDay").onclick=()=>{const t=dayTotals(curDay); if(!t.u) return; document.getElementById("modalText").textContent=`¿Borrar las ${t.u} ventas del ${fmtShort(curDay)} (${soles(t.s)})?`; modal.style.display="flex"};
 document.getElementById("mNo").onclick=()=>{modal.style.display="none";modal.dataset.mode=""};
@@ -464,16 +612,9 @@ document.getElementById("savePrices").onclick=async()=>{
 
 // ---------- conexión ----------
 document.getElementById("hl1").style.backgroundImage=`url(${LOGOS.f})`;document.getElementById("hl2").style.backgroundImage=`url(${LOGOS.p})`;
-function toB64(bytes){let bin="";const CH=0x8000;for(let i=0;i<bytes.length;i+=CH) bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH));return btoa(bin)}
-function saveBytes(bytes,name,mime){
-  if(window.AndroidApp){const r=String(window.AndroidApp.saveFile(toB64(bytes),name,mime)||"error|desconocido").split("|"); return r[0]==="ok"?{ok:true,where:r[1]}:{ok:false,err:r[1]}}
-  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([bytes],{type:mime})); a.download=name; document.body.appendChild(a); a.click(); a.remove(); return {ok:true,where:"Descargas"};
-}
-document.getElementById("openFile").onclick=()=>window.AndroidApp&&window.AndroidApp.openLast();
-document.getElementById("shareFile").onclick=()=>window.AndroidApp&&window.AndroidApp.shareLast();
-document.getElementById("backupBtn").onclick=()=>{
+document.getElementById("backupBtn").onclick=async()=>{
   persistAll(); const data={app:"VentasPolos",version:2,creado:new Date().toISOString(),modelos,dias:JSON.parse(localStorage.getItem(LS_DIAS)||"{}")};
-  const r=saveBytes(new TextEncoder().encode(JSON.stringify(data)),"VentasPolos_copia_"+todayStr()+".json","application/json");
+  const r=await saveOut(new TextEncoder().encode(JSON.stringify(data)),"VentasPolos_copia_"+todayStr()+".json","application/json");
   document.getElementById("backupMsg").textContent=r.ok?("Copia guardada en "+r.where+" ✓"):("No se pudo guardar: "+r.err);
 };
 document.getElementById("restoreBtn").onclick=()=>document.getElementById("restoreInput").click();
@@ -484,7 +625,6 @@ document.getElementById("restoreInput").onchange=async e=>{
     persistAll(); renderPrices(); msg.textContent=`Copia restaurada ✓ (${Object.keys(days).length} días)`;
   }catch(err){msg.textContent="Ese archivo no es una copia de esta app."}
 };
-document.getElementById("hl1").style.backgroundImage=`url(${LOGOS.f})`;document.getElementById("hl2").style.backgroundImage=`url(${LOGOS.p})`;
 try{days=JSON.parse(localStorage.getItem(LS_DIAS)||"{}")||{}}catch(e){days={}}
 try{const m=JSON.parse(localStorage.getItem(LS_MOD)||"null"); if(Array.isArray(m)&&m.length) modelos=m}catch(e){}
 showTab("dia");
