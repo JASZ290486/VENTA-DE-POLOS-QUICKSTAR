@@ -8,6 +8,11 @@ App Android para anotar la venta diaria de polos por bloques de tallas y ver el 
 
 Ábrelo en el celular y toca *Instalar* (Android pedirá permitir "instalar apps de origen desconocido").
 
+## 🍎 iPhone
+
+Abre en **Safari**: https://jasz290486.github.io/VENTA-DE-POLOS-QUICKSTAR/
+y toca **Compartir → Agregar a inicio**. Funciona sin internet.
+
 ## Modelos y precios
 | Modelo | Tallas | Precio |
 |---|---|---|
